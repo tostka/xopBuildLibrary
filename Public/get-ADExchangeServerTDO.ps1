@@ -28,6 +28,7 @@
         AddedWebsite: https://codeandkeep.com/
         AddedTwitter: URL
         REVISIONS
+        * 3:28 PM 11/3/2026 add -ExVers filter; added semanticversion calcd to output; also backed out ExVers (Ex2010,16,19,SE etc)
         * 10;05 am 4/30/2025 fixed code for Edge role in raw PS, missing evaris for Ex: added discovery from reg & stock file system dirs for version etc.
         * 3:57 PM 11/26/2024 updated simple write-host,write-verbose with full pswlt support;  syncd dbg & vx10 copies.
         * 12:57 PM 6/11/2024 Validated, Ex2010 & Ex2019, hub, mail & edge roles: tested ☑️ on CMW mail role (Curly); and Jumpbox; copied in CBH from repo copy, which has been updated/debugged compat on CMW Edge 
@@ -105,6 +106,8 @@
         Array of Server 'Role' name strings to be filtered against (MBX|CAS|HUB|UM|MBX|EDGE)[-RoleNames 'HUB','CAS']
         .PARAMETER Server
         Array of Server name strings to be filtered against[-Server 'SERVER1','SERVER2']
+        .PARAMETER ExVers
+        Array of Exchange Versions to be filtered against ('EXSE|EX2019|EX2016|EX2013|EX2010|EX2007|EX2003|EX55|EX50|EX40_SE)[-Exvers @('Ex2016','ex2010')]
         .PARAMETER SiteName
         Name of specific AD SiteName to be searched for ExchangeServers (defaults to global variable `$TenOrg_ADSiteDefaultName if present)[-SiteName 'SITENAME']
         .PARAMETER TenOrg
@@ -171,10 +174,11 @@
         PS>     break ; 
         PS> } ; 
         Demo of parsing the returned Version property, into the proper Exchange Server revision.      
+        .EXAMPLE
+        PS> $boxes = get-adexchangeservertdo -ExVers ex2016
+        Demo use of ExVers
         .LINK
-        https://github.com/tostka/verb-XXX
-        .LINK
-        https://bitbucket.org/tostka/powershell/
+        https://github.com/tostka/verb-ex2010
         .LINK
         http://mikepfeiffer.net/2010/04/find-exchange-servers-in-the-local-active-directory-site-using-powershell/
         .LINK
@@ -194,10 +198,13 @@
                 [string]$SiteName = (gv -name "$($TenOrg)_ADSiteDefaultName" -ea 0).Value,
             [Parameter(Position=2,HelpMessage="Array of Server 'Role' name strings to be filtered against (MBX|CAS|HUB|UM|MBX|EDGE)[-RoleNames 'HUB','CAS']")]
                 [ValidateSet('MBX','CAS','HUB','UM','MBX','EDGE')]
-                [string[]]$RoleNames = @('HUB','CAS'),
+                [string[]]$RoleNames, # = @('HUB','CAS'),
             [Parameter(HelpMessage="Array of msExchCurrentServerRoles 'role' integers to be filtered against (2|4|16|20|32|36|38|54|64|16385|16439)[-Roles @(38,16385)]")]
                 [ValidateSet(2,4,16,20,32,36,38,54,64,16385,16439)]
                 [int[]]$Roles,
+            [Parameter(HelpMessage="Array of Exchange Versions to be filtered against ('EXSE|EX2019|EX2016|EX2013|EX2010|EX2007|EX2003|EX55|EX50|EX40_SE)[-Exvers @('Ex2016','ex2010')]")]
+                [ValidateSet('EXSE','EX2019','EX2016','EX2013','EX2010','EX2007','EX2003','EX55','EX50','EX40_SE')]
+                [string[]]$ExVers,
             [Parameter(HelpMessage="Switch to suppress default 'pingable' test (e.g. returns all matches, no testing)[-NoTest]")]
                 [Alias('NoPing')]
                 [switch]$NoTest,
@@ -260,7 +267,8 @@
                                 Name=$env:computername;
                                 FQDN = ([System.Net.Dns]::gethostentry($env:computername)).hostname;
                                 Version = "Version $($vers.major).$($vers.minor) (Build $($vers.Build).$($vers.Revision))" ; 
-                                #"$($vers.major).$($vers.minor)" ; 
+                                SemanticVersion = "$($vers.major).$($vers.minor).$($vers.Build).$($vers.Revision)"
+                                #"$($vers.major).$($vers.minor)" ;                                 
                                 #$exServer.serialNumber[0];
                                 Roles = [System.Object[]]64 ;
                                 RoleNames = @('EDGE');
@@ -309,16 +317,38 @@
                 [void] $search.PropertiesToLoad.Add("DistinguishedName") ;
                 $exchServers = $search.FindAll() ;
                 $Aggr = @() ;
+                [regex]$rx = "Version\s(?<major>\d+)\.(?<minor>\d+)\s\(Build\s(?<buildmajor>\d+)\.(?<buildminor>\d+)\)" ;
                 foreach($exServer in $exchServers){
                     $fqdn = ($exServer.Properties.networkaddress |
                         Where-Object{$_ -match '^ncacn_ip_tcp:'}).split(':')[1] ;
                     if($NoTest){} else {
                         $rsp = test-connection $fqdn -count 1 -ea 0 ;
                     } ;
+                    [string]$thisVers = $exServer.Properties.serialnumber | out-string ; 
+                    [regex]$rx = "Version\s(?<major>\d+)\.(?<minor>\d+)\s\(Build\s(?<buildmajor>\d+)\.(?<buildminor>\d+)\)" ;
+                    if ($thisVers -match $rx){               
+                        [version]$semanticVersion = "$($matches.major).$($matches.minor).$($matches.buildmajor).$($matches.buildminor)" ; 
+                        if($semanticVersion -ge [version]'15.2.2562.29'){ $oExVers = 'EXSE' }
+                        elseif($semanticVersion -ge [version]'15.2.196.0'){ $oExVers = 'EX2019' } 
+                        elseif($semanticVersion -ge [version]'15.1.225.16'){ $oExVers = 'EX2016' } 
+                        elseif($semanticVersion -ge [version]'15.0.516.32'){ $oExVers = 'EX2013' } 
+                        elseif($semanticVersion -ge [version]'14.0.639.21'){ $oExVers = 'EX2010' } 
+                        elseif($semanticVersion -ge [version]'8.0.685.25'){ $oExVers = 'EX2007' } 
+                        elseif($semanticVersion -ge [version]'6.5.6944'){ $oExVers = 'EX2003' } 
+                        elseif($semanticVersion -ge [version]'6.0.4417'){ $oExVers = 'EX2000' } 
+                        elseif($semanticVersion -ge [version]'5.5.1960'){ $oExVers = 'EX55' } 
+                        elseif($semanticVersion -ge [version]'5.0.1457'){ $oExVers = 'EX50' } 
+                        elseif($semanticVersion -ge [version]'4.0.837'){ $oExVers = 'EX40_SE' } 
+                        else{ throw "Unrecognized Exchange Server Version: $($semanticVersion)" } ; 
+                    } else {
+                        $semanticVersion = '(UNRESOLVED)' ; 
+                    }
                     $props = @{
                         Name = $exServer.Properties.name[0]
                         FQDN=$fqdn;
                         Version = $exServer.Properties.serialnumber
+                        SemanticVersion = $semanticVersion ;
+                        ExVers = $oExVers ; 
                         Roles = $exserver.Properties.msexchcurrentserverroles
                         RoleNames = $null ;
                         DistinguishedName = $exserver.Properties.distinguishedname;
@@ -348,39 +378,79 @@
                     };
                     $Aggr += New-Object -TypeName PsObject -Property $props ;
                 } ;
+                write-verbose "Prefiltered `$Aggrw`n$(($Aggr | ft -a |out-string).trim())" ; 
+                $AggrFilter = $Aggr ; 
                 $httmp = @{} ;
+                if($Server){
+                    [regex]$rgxServer = ('(' + (($Server |%{[regex]::escape($_)}) -join '|') + ')') ;
+                    $AggrFilter = $AggrFilter | ?{$_.Name -match $rgxServer}
+                    <#
+                    foreach ($Name in $Server){
+                        $matched = @($AggrFilter | ?{$_.Name -eq $Name} ) ;
+                        foreach($m in $matched){
+                            if($httmp[$m.name]){} else {
+                                $httmp[$m.name] = $m ;
+                            } ;
+                        } ;                        
+                    } ;
+                    #>
+                    write-verbose "Server filtered `$AggrFilterw`n$(($AggrFilter | ft -a |out-string).trim())" ; 
+                } ;
                 if($Roles){
                     [regex]$rgxRoles = ('(' + (($roles |%{[regex]::escape($_)}) -join '|') + ')') ;
-                    $matched =  @( $aggr | ?{$_.Roles -match $rgxRoles}) ;
+                    $AggrFilter = $AggrFilter | ?{$_.Name -match $rgxRoles}
+                    <#
+                    $matched =  @( $AggrFilter | ?{$_.Roles -match $rgxRoles}) ;
                     foreach($m in $matched){
                         if($httmp[$m.name]){} else {
                             $httmp[$m.name] = $m ;
                         } ;
                     } ;
+                    #>
+                    write-verbose "Roles filtered `$AggrFilterw`n$(($AggrFilter | ft -a |out-string).trim())" ; 
                 } ;
                 if($RoleNames){
+                    [regex]$rgxRoleNames = ('(' + (($RoleNames |%{[regex]::escape($_)}) -join '|') + ')') ;
+                    $AggrFilter = $AggrFilter | ?{$_.Name -match $rgxRoleNames}
+                    <#
                     foreach ($RoleName in $RoleNames){
-                        $matched = @($Aggr | ?{$_.RoleNames -contains $RoleName} ) ;
+                        $matched = @($AggrFilter | ?{$_.RoleNames -contains $RoleName} ) ;
                         foreach($m in $matched){
                             if($httmp[$m.name]){} else {
                                 $httmp[$m.name] = $m ;
                             } ;
                         } ;
                     } ;
-                } ;
-                if($Server){
-                    foreach ($Name in $Server){
-                        $matched = @($Aggr | ?{$_.Name -eq $Name} ) ;
+                    #>
+                    write-verbose "RoleNames filtered `$AggrFilterw`n$(($AggrFilter | ft -a |out-string).trim())" ; 
+                } ;                      
+                if($ExVers){
+                    [regex]$rgxExVers = ('(' + (($ExVers |%{[regex]::escape($_)}) -join '|') + ')') ;
+                    $smsg = "rgxExVers: $($rgxExVers.tostring())" ; 
+                    if($VerbosePreference -eq "Continue"){if ($logging) { Write-Log -LogContent $smsg -Path $logfile -useHost -Level VERBOSE } 
+                    else{ write-verbose "$((get-date).ToString('HH:mm:ss')):$($smsg)" } ; } ; 
+                    #$AggrFilter = @($AggrFilter | ?{$_.ExVers -match $rgxExVers})
+                    $AggrFilter = $AggrFilter |?{$_.Exvers -match $rgxExvers.ToString()} 
+                    <#
+                    foreach ($ExV in $ExVers){
+                        $matched = @($AggrFilter | ?{$_.ExVers -contains $ExV} ) ;
                         foreach($m in $matched){
                             if($httmp[$m.name]){} else {
                                 $httmp[$m.name] = $m ;
                             } ;
                         } ;
-                    } ;
-                } ;
+                    } 
+                    #>;
+                    write-verbose "ExVer filtered `$AggrFilterw`n$(($AggrFilter | ft -a |out-string).trim())" ; 
+                } ;              
+                <#
                 if(($httmp.Values| measure).count -gt 0){
-                    $Aggr  = $httmp.Values ;
+                    $AggrFilter  = $httmp.Values ;
                 } ;
+                #>
+                if($AggrFilter){
+                    $Aggr = $AggrFilter ; 
+                }
                 $smsg = "Returning $((($Aggr|measure).count|out-string).trim()) match summaries to pipeline..." ;
                 if($verbose){if ($logging) { Write-Log -LogContent $smsg -Path $logfile -useHost -Level VERBOSE }
                 else{ write-verbose "$((get-date).ToString('HH:mm:ss')):$($smsg)" } ; } ;
@@ -400,8 +470,8 @@
 # SIG # Begin signature block
 # MIIELgYJKoZIhvcNAQcCoIIEHzCCBBsCAQExCzAJBgUrDgMCGgUAMGkGCisGAQQB
 # gjcCAQSgWzBZMDQGCisGAQQBgjcCAR4wJgIDAQAABBAfzDtgWUsITrck0sYpfvNR
-# AgEAAgEAAgEAAgEAAgEAMCEwCQYFKw4DAhoFAAQUXdNyxf5mRwsAmwXeC2HpTA6y
-# K5qgggI4MIICNDCCAaGgAwIBAgIQWsnStFUuSIVNR8uhNSlE6TAJBgUrDgMCHQUA
+# AgEAAgEAAgEAAgEAAgEAMCEwCQYFKw4DAhoFAAQUXEcPEKqwrUdq8Vn9B2qjh+bG
+# LQCgggI4MIICNDCCAaGgAwIBAgIQWsnStFUuSIVNR8uhNSlE6TAJBgUrDgMCHQUA
 # MCwxKjAoBgNVBAMTIVBvd2VyU2hlbGwgTG9jYWwgQ2VydGlmaWNhdGUgUm9vdDAe
 # Fw0xNDEyMjkxNzA3MzNaFw0zOTEyMzEyMzU5NTlaMBUxEzARBgNVBAMTClRvZGRT
 # ZWxmSUkwgZ8wDQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBALqRVt7uNweTkZZ+16QG
@@ -416,9 +486,9 @@
 # AWAwggFcAgEBMEAwLDEqMCgGA1UEAxMhUG93ZXJTaGVsbCBMb2NhbCBDZXJ0aWZp
 # Y2F0ZSBSb290AhBaydK0VS5IhU1Hy6E1KUTpMAkGBSsOAwIaBQCgeDAYBgorBgEE
 # AYI3AgEMMQowCKACgAChAoAAMBkGCSqGSIb3DQEJAzEMBgorBgEEAYI3AgEEMBwG
-# CisGAQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMCMGCSqGSIb3DQEJBDEWBBSV2P73
-# GHyPEvNpju+eYalScvJM8DANBgkqhkiG9w0BAQEFAASBgEGxz53n6uaXl9dBkJEq
-# NWmCHIrVKz3SRgCPIFq6AS2PFHwrXiNWFXXkfj18Vb0Y98GR6KCYLGOAnqDH1yBC
-# NnMIPMCDhKoeyLullYTai5vGtQCAWVVSb5PMsSMFzrkpcOSNy2K8b/b1ebZfjlG8
-# sF5TWccwok4JdTscbnPlU4Ii
+# CisGAQQBgjcCAQsxDjAMBgorBgEEAYI3AgEVMCMGCSqGSIb3DQEJBDEWBBT+sOQu
+# SnzgiNUh90O8+C7vvdWZKDANBgkqhkiG9w0BAQEFAASBgIyYVDDPl4ZT9sAAPr1v
+# 95/NyrjUwyRGqsNS5SQEZKgC7GPk/JBti3lsFDpH0RP0FAeoSDRridwfon7DSWGO
+# Eg3/dtUm7DjolzRAabJh+gtc9RVWHkpf8FbKAfwZjNFJyrI2mTWGkFeJYtINt9Cs
+# DJvKvIx6i38qNTA5UcJFC/US
 # SIG # End signature block
