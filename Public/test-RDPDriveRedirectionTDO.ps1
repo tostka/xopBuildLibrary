@@ -1,4 +1,4 @@
-# test-RDPDriveRedirectionTDO.ps1
+﻿# test-RDPDriveRedirectionTDO.ps1
 
     #region TEST_RDPDRIVEREDIRECTIONTDO ; #*------v test-RDPDriveRedirectionTDO v------
     function test-RDPDriveRedirectionTDO {
@@ -20,6 +20,7 @@
         AddedWebsite: URL
         AddedTwitter: URL
         REVISIONS
+        # 1:19 PM 12/31/2026 revise rdp test, above doesn't work on Server2025, below always does
         * 12:41 PM 9/17/2025 removed write-my* calls: implemented support in vio\write-log() instead (avoids all this manual updating)
         * 10:45 AM 8/6/2025 added write-myOutput|Warning|Verbose support (for xopBuildLibrary/install-Exchange15.ps1 compat)
         * 1:16 PM 7/17/2025 init
@@ -84,10 +85,12 @@
             [switch]$useLegacy = $true
         ) ;
         BEGIN{
-            if($env:SESSIONNAME -ne 'Console'){$bRDP=$True;}else{
+            #if($env:SESSIONNAME -ne 'Console'){$bRDP=$True;}else{
+            # 1:19 PM 12/31/2026 revise rdp test, above doesn't work on Server2025, below always does
+            Add-Type -AssemblyName System.Windows.Forms; 
+            if([System.Windows.Forms.SystemInformation]::TerminalServerSession){
                 $smsg = "Session/Desktop is *not* running over RDP/Termserve!(Exiting)" ; 
                 if ($logging) { Write-Log -LogContent $smsg -Path $logfile -useHost -Level WARN -Indent} else{ write-WARNING "$((get-date).ToString('HH:mm:ss')):$($smsg)" } ;
-                $smsg += "`n(`$env:SESSIONNAME -ne 'Console':$($env:SESSIONNAME) -ne 'Console'" ;
                 write-verbose $smsg ; 
                 Break ; 
             }; 
